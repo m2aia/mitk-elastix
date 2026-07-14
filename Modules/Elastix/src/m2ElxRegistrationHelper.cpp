@@ -7,6 +7,11 @@
 
 #include <itkVectorIndexSelectionCastImageFilter.h>
 #include <itkExtractImageFilter.h>
+#include <itkRGBPixel.h>
+#include <itkRGBAPixel.h>
+#include <itkRGBToLuminanceImageFilter.h>
+#include <itkComposeImageFilter.h>
+#include <itkCastImageFilter.h>
 
 #include <mitkImage.h>
 #include <mitkImageCast.h>
@@ -70,6 +75,46 @@ mitk::Image::Pointer m2::ElxRegistrationHelper::ConvertForElastixProcessing(cons
 {
   if (image)
   {
+    // Handle RGB/RGBA images by converting to grayscale (luminance) for elastix
+    const auto nComponents = image->GetPixelType().GetNumberOfComponents();
+    const auto ioPixelType = image->GetPixelType().GetPixelType();
+    const bool isRGB  = (ioPixelType == itk::IOPixelEnum::RGB)  || (ioPixelType == itk::IOPixelEnum::RGBA && nComponents >= 3);
+    if (isRGB)
+    {
+      const auto imgDim = image->GetDimension();
+      if (imgDim == 2)
+      {
+        using RGBPixelType  = itk::RGBPixel<unsigned char>;
+        using RGBImage2D    = itk::Image<RGBPixelType, 2>;
+        using FloatImage2D  = itk::Image<float, 2>;
+        using LumFilter     = itk::RGBToLuminanceImageFilter<RGBImage2D, FloatImage2D>;
+        RGBImage2D::Pointer itkRgb = RGBImage2D::New();
+        mitk::CastToItkImage(const_cast<mitk::Image *>(image), itkRgb);
+        auto lum = LumFilter::New();
+        lum->SetInput(itkRgb);
+        lum->Update();
+        mitk::Image::Pointer gray = mitk::Image::New();
+        mitk::CastToMitkImage(lum->GetOutput(), gray);
+        return gray;
+      }
+      else // 3D (including single-slice 3D)
+      {
+        using RGBPixelType  = itk::RGBPixel<unsigned char>;
+        using RGBImage3D    = itk::Image<RGBPixelType, 3>;
+        using FloatImage3D  = itk::Image<float, 3>;
+        using LumFilter     = itk::RGBToLuminanceImageFilter<RGBImage3D, FloatImage3D>;
+        RGBImage3D::Pointer itkRgb = RGBImage3D::New();
+        mitk::CastToItkImage(const_cast<mitk::Image *>(image), itkRgb);
+        auto lum = LumFilter::New();
+        lum->SetInput(itkRgb);
+        lum->Update();
+        mitk::Image::Pointer gray = mitk::Image::New();
+        mitk::CastToMitkImage(lum->GetOutput(), gray);
+        // recurse to apply normal dim-fixing on the scalar result
+        return ConvertForElastixProcessing(gray);
+      }
+    }
+
     const auto dim = image->GetDimension();
     // const auto dimensions = image->GetDimensions();
     const auto sizeZ = image->GetDimensions()[2];
@@ -366,7 +411,14 @@ void m2::ElxRegistrationHelper::GetRegistration()
   args.insert(args.end(), {"-out", workingDirectory});
 
   // SAVE MOVING IMAGE(s) ON DISK
-  if (m_MovingImage->GetPixelType().GetNumberOfComponents() > 1)
+  const auto movingIoPixelType = m_MovingImage->GetPixelType().GetPixelType();
+  if (movingIoPixelType == itk::IOPixelEnum::RGB || movingIoPixelType == itk::IOPixelEnum::RGBA)
+  {
+    const auto movingPath = ElxUtil::JoinPath({workingDirectory, "/", "moving.nrrd"});
+    mitk::IOUtil::Save(ConvertForElastixProcessing(m_MovingImage), movingPath);
+    args.insert(args.end(), {"-m", movingPath});
+  }
+  else if (m_MovingImage->GetPixelType().GetNumberOfComponents() > 1)
   {
     mitk::Image::Pointer output;
     unsigned int component = 0;
@@ -396,7 +448,14 @@ void m2::ElxRegistrationHelper::GetRegistration()
   }
 
   // SAVE FIXED IMAGE(s) ON DISK
-  if (m_FixedImage->GetPixelType().GetNumberOfComponents() > 1)
+  const auto fixedIoPixelType = m_FixedImage->GetPixelType().GetPixelType();
+  if (fixedIoPixelType == itk::IOPixelEnum::RGB || fixedIoPixelType == itk::IOPixelEnum::RGBA)
+  {
+    const auto fixedPath = ElxUtil::JoinPath({workingDirectory, "/", "fixed.nrrd"});
+    mitk::IOUtil::Save(ConvertForElastixProcessing(m_FixedImage), fixedPath);
+    args.insert(args.end(), {"-f", fixedPath});
+  }
+  else if (m_FixedImage->GetPixelType().GetNumberOfComponents() > 1)
   {
     mitk::Image::Pointer output;
     unsigned int component = 0;
@@ -600,6 +659,92 @@ mitk::Image::Pointer m2::ElxRegistrationHelper::WarpImage(const mitk::Image *inp
                                                           const std::string &pixelType,
                                                           const unsigned char &) const
 {
+  // For RGB/RGBA images: warp each channel independently, then recombine
+  const auto ioPixelType = inputData->GetPixelType().GetPixelType();
+  const bool isRGB = (ioPixelType == itk::IOPixelEnum::RGB || ioPixelType == itk::IOPixelEnum::RGBA);
+  const unsigned int nComponents = inputData->GetPixelType().GetNumberOfComponents();
+  if (isRGB && nComponents >= 3)
+  {
+    const unsigned int imgDim = inputData->GetDimension();
+    std::vector<mitk::Image::Pointer> warpedChannels;
+    for (unsigned int ch = 0; ch < nComponents; ++ch)
+    {
+      mitk::Image::Pointer channelImage;
+      if (imgDim == 2)
+      {
+        using RGBPixelType = itk::RGBPixel<unsigned char>;
+        using RGBImage2D   = itk::Image<RGBPixelType, 2>;
+        using ScalarImage2D = itk::Image<unsigned char, 2>;
+        using SelectFilter  = itk::VectorIndexSelectionCastImageFilter<RGBImage2D, ScalarImage2D>;
+        RGBImage2D::Pointer itkRgb = RGBImage2D::New();
+        mitk::CastToItkImage(const_cast<mitk::Image *>(inputData), itkRgb);
+        auto sel = SelectFilter::New();
+        sel->SetIndex(ch);
+        sel->SetInput(itkRgb);
+        sel->Update();
+        channelImage = mitk::Image::New();
+        mitk::CastToMitkImage(sel->GetOutput(), channelImage);
+      }
+      else
+      {
+        using RGBPixelType = itk::RGBPixel<unsigned char>;
+        using RGBImage3D   = itk::Image<RGBPixelType, 3>;
+        using ScalarImage3D = itk::Image<unsigned char, 3>;
+        using SelectFilter  = itk::VectorIndexSelectionCastImageFilter<RGBImage3D, ScalarImage3D>;
+        RGBImage3D::Pointer itkRgb = RGBImage3D::New();
+        mitk::CastToItkImage(const_cast<mitk::Image *>(inputData), itkRgb);
+        auto sel = SelectFilter::New();
+        sel->SetIndex(ch);
+        sel->SetInput(itkRgb);
+        sel->Update();
+        channelImage = mitk::Image::New();
+        mitk::CastToMitkImage(sel->GetOutput(), channelImage);
+      }
+      // Warp this scalar channel reusing the same helper state
+      auto warpedChannel = WarpImage(channelImage, "unsigned_char");
+      if (!warpedChannel)
+        return nullptr;
+      warpedChannels.push_back(warpedChannel);
+    }
+    // Recombine channels back to RGB(A)
+    if (imgDim == 2 || (inputData->GetDimension() == 3 && inputData->GetDimensions()[2] == 1))
+    {
+      using ScalarImage2D = itk::Image<unsigned char, 2>;
+      using RGBPixelType  = itk::RGBPixel<unsigned char>;
+      using RGBImage2D    = itk::Image<RGBPixelType, 2>;
+      using ComposeFilter = itk::ComposeImageFilter<ScalarImage2D, RGBImage2D>;
+      auto compose = ComposeFilter::New();
+      for (unsigned int ch = 0; ch < 3; ++ch)
+      {
+        ScalarImage2D::Pointer itkCh = ScalarImage2D::New();
+        mitk::CastToItkImage(warpedChannels[ch], itkCh);
+        compose->SetInput(ch, itkCh);
+      }
+      compose->Update();
+      mitk::Image::Pointer result = mitk::Image::New();
+      mitk::CastToMitkImage(compose->GetOutput(), result);
+      return ConvertForM2aiaProcessing(result);
+    }
+    else
+    {
+      using ScalarImage3D = itk::Image<unsigned char, 3>;
+      using RGBPixelType  = itk::RGBPixel<unsigned char>;
+      using RGBImage3D    = itk::Image<RGBPixelType, 3>;
+      using ComposeFilter = itk::ComposeImageFilter<ScalarImage3D, RGBImage3D>;
+      auto compose = ComposeFilter::New();
+      for (unsigned int ch = 0; ch < 3; ++ch)
+      {
+        ScalarImage3D::Pointer itkCh = ScalarImage3D::New();
+        mitk::CastToItkImage(warpedChannels[ch], itkCh);
+        compose->SetInput(ch, itkCh);
+      }
+      compose->Update();
+      mitk::Image::Pointer result = mitk::Image::New();
+      mitk::CastToMitkImage(compose->GetOutput(), result);
+      return result;
+    }
+  }
+
   auto data = ConvertForElastixProcessing(inputData);
   
   if (!CheckDimensions(data))
