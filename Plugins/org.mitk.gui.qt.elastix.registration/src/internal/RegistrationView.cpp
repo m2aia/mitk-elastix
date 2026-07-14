@@ -15,6 +15,8 @@ See LICENSE.txt or https://www.github.com/jtfcordes/m2aia for details.
 ===================================================================*/
 
 #include <queue>
+#include <algorithm>
+#include <cctype>
 
 // Blueberry
 #include <berryISelectionService.h>
@@ -30,6 +32,7 @@ See LICENSE.txt or https://www.github.com/jtfcordes/m2aia for details.
 
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QProcess>
 #include <QVBoxLayout>
@@ -50,6 +53,7 @@ See LICENSE.txt or https://www.github.com/jtfcordes/m2aia for details.
 #include <mitkNodePredicateProperty.h>
 #include <mitkPointSet.h>
 #include <mitkProgressBar.h>
+#include <mitkStringProperty.h>
 #include <mitkCoreServices.h>
 #include <mitkIPreferences.h>
 #include <mitkIPreferencesService.h>
@@ -107,6 +111,27 @@ std::vector<std::string> splitString(const std::string& str, char delimiter = ';
     for (std::string token; std::getline(ss, token, delimiter); )
         tokens.push_back(token);
     return tokens;
+}
+
+std::string GetFixedImageFilename(const mitk::DataNode *fixedImageNode)
+{
+  if (fixedImageNode == nullptr)
+    return "fixed";
+
+  // Prefer the DataNode name so deformation fields follow the requested
+  // convention: <fixed image name>.def_<index>.nrrd (e.g., T4.def_0.nrrd).
+  const std::string nodeName = fixedImageNode->GetName();
+  if (!nodeName.empty())
+    return nodeName;
+
+  if (const auto *pathProp = dynamic_cast<const mitk::StringProperty *>(fixedImageNode->GetProperty("path")))
+  {
+    const std::string path = pathProp->GetValue();
+    if (!path.empty())
+      return itksys::SystemTools::GetFilenameWithoutExtension(path);
+  }
+
+  return "fixed";
 }
 
 void RegistrationView::OnSelectChannels(){
@@ -438,6 +463,7 @@ void RegistrationView::Registration(RegistrationDataWidget *fixed, RegistrationD
     MITK_INFO << "Use Count: " << helper.use_count();
     auto movingImage = dynamic_cast<const mitk::Image *>(movingImageNode->GetData());
     auto warpedImage = helper->WarpImage(movingImage);
+    auto deformationField = helper->GetDeformationField();
     moving->SetTransformations(helper->GetTransformation());
 
     // build timestamp suffix
@@ -454,6 +480,41 @@ void RegistrationView::Registration(RegistrationDataWidget *fixed, RegistrationD
     newNode->SetData(warpedImage);
     newNode->SetName(moving->GetImageNode()->GetName() + "_warped_" + timestamp);
     this->GetDataStorage()->Add(newNode, parentNode);
+
+    if (deformationField.IsNotNull())
+    {
+      auto deformationFieldNode = mitk::DataNode::New();
+      deformationFieldNode->SetData(deformationField);
+
+      const std::string fixedImageFilename = GetFixedImageFilename(fixedImageNode);
+      const std::string prefix = fixedImageFilename + ".def_";
+      const std::string suffix = ".nrrd";
+      unsigned int nextIndex = 0;
+      const auto derivations = this->GetDataStorage()->GetDerivations(parentNode);
+      for (const auto &childNode : *derivations)
+      {
+        const std::string name = childNode->GetName();
+        if (name.compare(0, prefix.size(), prefix) != 0)
+          continue;
+        if (name.size() <= (prefix.size() + suffix.size()))
+          continue;
+        if (name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+          continue;
+
+        const std::string indexStr = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+        if (indexStr.empty() || !std::all_of(indexStr.begin(), indexStr.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
+          continue;
+
+        const auto index = static_cast<unsigned int>(std::stoul(indexStr));
+        nextIndex = std::max(nextIndex, index + 1);
+      }
+
+      deformationFieldNode->SetName(prefix + std::to_string(nextIndex) + suffix);
+      deformationFieldNode->SetBoolProperty("helper object", true);
+      this->GetDataStorage()->Add(deformationFieldNode, parentNode);
+
+    }
+
     mitk::ProgressBar::GetInstance()->Progress(1);
 
   }
