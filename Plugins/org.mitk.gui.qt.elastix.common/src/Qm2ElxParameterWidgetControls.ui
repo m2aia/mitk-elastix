@@ -482,7 +482,7 @@
          <string> mm</string>
         </property>
         <property name="decimals">
-         <number>2</number>
+                 <number>8</number>
         </property>
         <property name="minimum">
          <double>0.010000000000000</double>
