@@ -375,7 +375,7 @@ void RegistrationView::Registration(RegistrationDataWidget *fixed, RegistrationD
 
   std::list<std::string> queue;
 
-  auto statusCallback = [=](std::string &&v) mutable {
+  auto statusCallback = [this, queue](std::string &&v) mutable {
     if (queue.size() > 15)
       queue.pop_front();
     queue.push_back(v);

@@ -20,7 +20,7 @@ See LICENSE.txt for details.
 #include <Poco/PipeStream.h>
 #include <Poco/Process.h>
 #include <Poco/StreamCopier.h>
-#include <boost/process.hpp>
+#include <boost/process/v1.hpp>
 #include <itksys/System.h>
 #include <itksys/SystemTools.hxx>
 // #include <m2CoreCommon.h>
@@ -109,7 +109,7 @@ namespace m2
      * @return std::string The output of the command
      */
     static std::string run(const std::string& command, const std::vector<std::string>& args) {
-      namespace bp = boost::process;
+      namespace bp = boost::process::v1;
       std::ostringstream output;
       bp::ipstream pipe_stream, pipe_errstream;
 

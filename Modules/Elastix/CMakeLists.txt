@@ -2,7 +2,7 @@
 
 mitk_create_module(
   DEPENDS PUBLIC MitkCore MitkMultilabel
-  PACKAGE_DEPENDS PUBLIC Poco
+  PACKAGE_DEPENDS PUBLIC Poco Boost
 )
 
 
