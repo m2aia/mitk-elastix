@@ -15,8 +15,12 @@ See LICENSE.txt for details.
 ===================================================================*/
 #include <m2ElxConfig.h>
 #include <m2ElxUtil.h>
-#include <mitkException.h>
 #include <Poco/Environment.h>
+#include <Poco/Pipe.h>
+#include <Poco/PipeStream.h>
+#include <Poco/Process.h>
+#include <mitkException.h>
+#include <sstream>
 #ifdef _WIN32
 #  include <windows.h>
 #elif defined(__APPLE__)
@@ -106,6 +110,40 @@ std::string m2::ElxUtil::Executable(const std::string &name, std::string additio
   return "";
 }
 
+std::string m2::ElxUtil::run(const std::string &command, const std::vector<std::string> &args)
+{
+  std::ostringstream output;
+  Poco::Pipe pipe;
+  Poco::Process::Args processArgs(args.begin(), args.end());
+
+  MITK_INFO << "Executing: " << command;
+  MITK_INFO << "Arguments: ";
+  for (const auto &arg : args)
+  {
+    MITK_INFO << arg << " ";
+  }
+
+#ifdef _WIN32
+  // On Windows, execute the command directly (full path expected).
+  Poco::ProcessHandle process = Poco::Process::launch(command, processArgs, nullptr, &pipe, &pipe);
+#else
+  // On Unix systems, set LD_LIBRARY_PATH for Elastix.
+  Poco::Process::Env env;
+  env["LD_LIBRARY_PATH"] = "/opt/elastix/lib";
+  Poco::ProcessHandle process = Poco::Process::launch(command, processArgs, nullptr, &pipe, &pipe, env);
+#endif
+
+  Poco::PipeInputStream stream(pipe);
+  std::string line;
+  while (std::getline(stream, line))
+  {
+    output << line << '\n';
+  }
+
+  process.wait();
+  return output.str();
+}
+
 bool m2::ElxUtil::CheckVersion(std::string executablePath,
                                std::string version_regex,
                                std::string)
@@ -147,5 +185,4 @@ std::string m2::ElxUtil::JoinPath(std::vector<std::string> &&args)
 
   return itksys::SystemTools::CollapseFullPath(itksys::SystemTools::JoinPath(args));
 }
-
 

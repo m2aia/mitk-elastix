@@ -616,7 +616,7 @@ void m2::ElxRegistrationHelper::TransformixDeformationField(std::string workingD
 
   try
   {
-    Poco::Process::Args args;
+    std::vector<std::string> args;
     args.insert(args.end(), {"-def", "all"});
     args.insert(args.end(), {"-tp", transformationPath});
     args.insert(args.end(), {"-out", workingDirectory});
@@ -858,7 +858,7 @@ mitk::Image::Pointer m2::ElxRegistrationHelper::WarpImage(const mitk::Image *inp
     const auto transformationPath = ElxUtil::JoinPath(
         {workingDirectory, "/", "TransformParameters." + std::to_string(m_Transformations.size() - 1) + ".txt"});
 
-    Poco::Process::Args args;
+    std::vector<std::string> args;
     args.insert(args.end(), {"-in", imagePath});
     args.insert(args.end(), {"-tp", transformationPath});
     args.insert(args.end(), {"-out", workingDirectory});

@@ -16,11 +16,6 @@ See LICENSE.txt for details.
 #pragma once
 
 #include <MitkElastixExports.h>
-#include <Poco/Pipe.h>
-#include <Poco/PipeStream.h>
-#include <Poco/Process.h>
-#include <Poco/StreamCopier.h>
-#include <boost/process/v1.hpp>
 #include <itksys/System.h>
 #include <itksys/SystemTools.hxx>
 // #include <m2CoreCommon.h>
@@ -28,8 +23,11 @@ See LICENSE.txt for details.
 #include <mitkImage.h>
 #include <mitkLabelSetImage.h>
 #include <mitkPointSet.h>
+#include <fstream>
+#include <numeric>
 #include <regex>
 #include <string>
+#include <vector>
 #ifdef _WIN32
 #include <filesystem>
 #endif
@@ -108,46 +106,7 @@ namespace m2
      * @param args The command line arguments
      * @return std::string The output of the command
      */
-    static std::string run(const std::string& command, const std::vector<std::string>& args) {
-      namespace bp = boost::process::v1;
-      std::ostringstream output;
-      bp::ipstream pipe_stream, pipe_errstream;
-
-      MITK_INFO << "Executing: " << command;
-      MITK_INFO << "Arguments: ";
-      for(const auto& arg : args){
-        MITK_INFO << arg << " ";
-      }
-
-#ifdef _WIN32
-      // On Windows, execute the command directly (full path expected)
-      bp::child c(command, bp::args(args), 
-                  bp::std_out > pipe_stream,  
-                  bp::std_err > pipe_errstream);
-#else
-      // On Unix systems, set LD_LIBRARY_PATH for Elastix
-      bp::child c(command, bp::args(args), 
-                  bp::env["LD_LIBRARY_PATH"] = "/opt/elastix/lib",
-                  bp::std_out > pipe_stream,  
-                  bp::std_err > pipe_errstream);
-#endif
-
-      // Read output line by line
-      std::string line;
-      while (std::getline(pipe_stream, line)) {
-          output << line << "\n";
-      }
-
-      // Read error line by line
-      std::string error;
-      while (std::getline(pipe_errstream, error)) {
-          output << error << "\n";
-      }
-
-      // Wait for the process to finish
-      c.wait();
-      return output.str();
-  }
+    static std::string run(const std::string& command, const std::vector<std::string>& args);
 
     /**
      * @brief CheckVersion can be used to evaluate the version of any external executable using regular expressions.
