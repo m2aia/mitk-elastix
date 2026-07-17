@@ -1,10 +1,7 @@
-
-
 mitk_create_module(
-  DEPENDS PUBLIC MitkCore MitkMultilabel
-  PACKAGE_DEPENDS PUBLIC Poco Boost
+  DEPENDS MitkCore MitkMultilabel
+  PACKAGES PRIVATE Poco
 )
-
 
 if(BUILD_TESTING)
 add_subdirectory(testing)
