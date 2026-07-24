@@ -510,7 +510,6 @@ void RegistrationView::Registration(RegistrationDataWidget *fixed, RegistrationD
       }
 
       deformationFieldNode->SetName(prefix + std::to_string(nextIndex) + suffix);
-      deformationFieldNode->SetBoolProperty("helper object", true);
       this->GetDataStorage()->Add(deformationFieldNode, parentNode);
 
     }
