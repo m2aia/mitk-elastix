@@ -42,21 +42,10 @@ std::string m2::ElxUtil::Executable(const std::string &name, std::string additio
 
   const std::string version_regex = name + "[a-z:\\s]+5\\.[0-9]+";
 
-  // Ordered list of directories to try:
-  // 1. additionalSearchPath (caller override)
-  // 2. Directory of the running executable (works for installed packages)
-  // 3. Compile-time Elastix_DIR from m2ElxConfig.h (superbuild / dev build)
-  // 4. ELASTIX_PATH environment variable
-  // 5. /opt/elastix/bin (Unix fallback)
-  std::vector<std::string> searchDirs;
-
-  if (!additionalSearchPath.empty())
-    searchDirs.push_back(additionalSearchPath);
-
-  // Determine the running executable's directory so that a co-installed
-  // elastix (placed in the same bin/ by the installer) is found first.
+  // Directory of the running executable: installed packages ship elastix
+  // in the same bin/ directory as the application.
+  std::string execDir;
   {
-    std::string execDir;
 #if defined(_WIN32)
     char buf[MAX_PATH] = {};
     if (GetModuleFileNameA(nullptr, buf, MAX_PATH))
@@ -72,9 +61,21 @@ std::string m2::ElxUtil::Executable(const std::string &name, std::string additio
     if (len > 0)
       execDir = itksys::SystemTools::GetFilenamePath(std::string(buf, static_cast<size_t>(len)));
 #endif
-    if (!execDir.empty())
-      searchDirs.push_back(execDir);
   }
+
+  // Ordered list of directories to try (empty entries are skipped):
+  // Windows: running-executable dir, additionalSearchPath
+  // Others:  additionalSearchPath, running-executable dir
+  // then:    compile-time Elastix_DIR (superbuild / dev build),
+  //          ELASTIX_PATH environment variable, /opt/elastix/bin (Unix only)
+  std::vector<std::string> searchDirs;
+#ifdef _WIN32
+  searchDirs.push_back(execDir);
+  searchDirs.push_back(additionalSearchPath);
+#else
+  searchDirs.push_back(additionalSearchPath);
+  searchDirs.push_back(execDir);
+#endif
 
   // Compile-time path baked in via m2ElxConfig.h (set by CMake superbuild)
   if (std::string(Elastix_DIR) != "")
@@ -99,7 +100,11 @@ std::string m2::ElxUtil::Executable(const std::string &name, std::string additio
   }
 
   mitkThrow() << "Elastix executable '" << name << "' could not be found.\n"
-              << "Searched: additionalSearchPath, running-executable dir, "
+#ifdef _WIN32
+              << "Searched: running-executable dir ('" << execDir << "'), additionalSearchPath, "
+#else
+              << "Searched: additionalSearchPath, running-executable dir ('" << execDir << "'), "
+#endif
               << "compile-time Elastix_DIR ('" << Elastix_DIR << "'), "
               << "ELASTIX_PATH env var"
 #ifndef _WIN32

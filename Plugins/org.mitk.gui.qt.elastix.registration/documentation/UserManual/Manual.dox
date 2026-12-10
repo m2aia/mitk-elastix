@@ -28,6 +28,15 @@ To understand and adjust the registration parameters, read the <a href="https://
     <li>Select slice or volume registration strategy.
 </ol>
 
+\subsection m2_Registration_BatchWarping Batch warping of ion images
+
+If the moving image is a spectrum image, the centroid list selection below the point set becomes available.
+Select a centroid list (e.g. a peak picking result) and click "Apply transformations": for every centroid,
+an ion image is generated with the spectrum image's current tolerance and warped with the transformations of this moving image.
+The warped images are added below the spectrum image as hidden nodes named
+<tt>&lt;file name&gt;_&lt;centroid&gt;_&lt;tolerance&gt;</tt>, e.g. <tt>sample_885.5498_10ppm</tt>.
+Without a centroid list, "Apply transformations" warps only the ion image currently shown.
+
 
 \section m2_Registration_Problems Problems
 <ul>
