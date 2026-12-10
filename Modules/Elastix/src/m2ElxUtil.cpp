@@ -40,8 +40,6 @@ std::string m2::ElxUtil::Executable(const std::string &name, std::string additio
     executableName += ".exe";
 #endif
 
-  const std::string version_regex = name + "[a-z:\\s]+5\\.[0-9]+";
-
   // Directory of the running executable: installed packages ship elastix
   // in the same bin/ directory as the application.
   std::string execDir;
@@ -96,16 +94,13 @@ std::string m2::ElxUtil::Executable(const std::string &name, std::string additio
       continue;
     auto fullPath = m2::ElxUtil::JoinPath({dir, "/", executableName});
     MITK_INFO << "Trying Elastix path: " << fullPath;
-    const bool exists = itksys::SystemTools::FileExists(fullPath, true);
-    if (exists && m2::ElxUtil::CheckVersion(fullPath, version_regex))
+    if (itksys::SystemTools::FileExists(fullPath, true))
       return fullPath;
-    tried << "\n  " << fullPath << (exists ? "  (exists, but '--version' check failed)" : "  (not found)");
+    tried << "\n  " << fullPath;
   }
 
-  mitkThrow() << "Elastix executable '" << executableName << "' could not be found or did not run."
+  mitkThrow() << "Elastix executable '" << executableName << "' could not be found."
               << "\nTried:" << tried.str()
-              << "\nIf the file exists but the check failed, it could not start (e.g. a missing DLL such as"
-              << " ANNlib-5.2.dll next to it) or reported an unexpected version."
               << "\nPlease install Elastix or set the ELASTIX_PATH environment variable.";
 
   return "";
