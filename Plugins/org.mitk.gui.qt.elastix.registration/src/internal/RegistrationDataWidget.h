@@ -17,10 +17,23 @@ See LICENSE.txt or https://www.github.com/jtfcordes/m2aia for details.
 #pragma once
 #include "RegistrationData.h"
 #include "ui_RegistrationDataWidgetControls.h"
+#include <QFutureWatcher>
 #include <QString>
 #include <QWidget>
 
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include <mitkDataStorage.h>
+
+/// Output of a batch warping job: one warped ion image per centroid, named for the data storage.
+struct BatchWarpResult
+{
+  std::vector<std::pair<std::string, mitk::Image::Pointer>> images;
+  std::string error;
+};
 
 class RegistrationDataWidget : public QWidget
 {
@@ -29,13 +42,22 @@ private:
   QWidget *m_Parent;
   mitk::DataStorage::Pointer m_DataStorage;
   std::shared_ptr<RegistrationData> m_RegistrationData;
+  std::shared_ptr<QFutureWatcher<BatchWarpResult>> m_BatchWarpJob;
+  bool m_CentroidSelectionAvailable = true;
   void UpdateRegistrationDataFromUI();
+
+  /// True if the selected image is an m2::SpectrumImage (always false without M2aia).
+  bool IsSpectrumImageSelected() const;
+
+  /// Warp one ion image per centroid of the selected centroid list, in a background job.
+  void ApplyTransformationsToCentroids();
 
 private slots:
   void OnLoadTransformations();
   void OnSaveTransformations();
   void OnApplyTransformations();
   void OnAddPointSet();
+  void OnImageSelectionChanged();
   
 public:
   RegistrationDataWidget(QWidget *parent, mitk::DataStorage::Pointer storage);
@@ -55,6 +77,7 @@ public:
   mitk::DataNode::Pointer GetImageNode() const;
   mitk::DataNode::Pointer GetMaskNode() const;
   mitk::DataNode::Pointer GetPointSetNode() const;
+  mitk::DataNode::Pointer GetCentroidNode() const;
   std::vector<std::string> GetTransformations() const;
   void SetTransformations(const std::vector<std::string> & data);
 

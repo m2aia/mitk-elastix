@@ -7,19 +7,19 @@
     <x>0</x>
     <y>0</y>
     <width>351</width>
-    <height>150</height>
+    <height>185</height>
    </rect>
   </property>
   <property name="minimumSize">
    <size>
     <width>0</width>
-    <height>150</height>
+    <height>185</height>
    </size>
   </property>
   <property name="maximumSize">
    <size>
     <width>16777215</width>
-    <height>150</height>
+    <height>185</height>
    </size>
   </property>
   <property name="windowTitle">
@@ -67,6 +67,14 @@
       </widget>
      </item>
     </layout>
+   </item>
+   <item>
+    <widget class="QmitkSingleNodeSelectionWidget" name="centroidSelection" native="true">
+     <property name="enabled">
+      <bool>false</bool>
+     </property>
+     <property name="toolTip"><string>Optional centroid list (only for a spectrum image). If set, &quot;Apply transformations&quot; creates one ion image per centroid with the image's tolerance and warps them all in one run</string></property>
+    </widget>
    </item>
    <item>
     <spacer name="verticalSpacer">

@@ -16,8 +16,10 @@ See LICENSE.txt or https://www.github.com/jtfcordes/m2aia for details.
 
 #include "RegistrationDataWidget.h"
 
+#include <QApplication>
 #include <QFileDialog>
 #include <QMessageBox>
+#include <QtConcurrent>
 
 #include <ctime>
 #include <iomanip>
@@ -33,6 +35,45 @@ See LICENSE.txt or https://www.github.com/jtfcordes/m2aia for details.
 #include <mitkNodePredicateOr.h>
 #include <mitkNodePredicateProperty.h>
 #include <mitkPointSet.h>
+#include <mitkProgressBar.h>
+
+#ifdef ELASTIX_REGISTRATION_WITH_M2AIA
+#include <itksys/SystemTools.hxx>
+#include <m2IntervalVector.h>
+#include <m2SpectrumImage.h>
+#include <m2Tolerance.h>
+#include <mitkNodePredicateFunction.h>
+#endif
+
+#ifdef ELASTIX_REGISTRATION_WITH_M2AIA
+namespace
+{
+  /// File name of the spectrum image without its extension; the node name if no path is known.
+  std::string SourceFileStem(const mitk::DataNode *node)
+  {
+    for (const auto key : {"m2aia.IO.path", "path"})
+    {
+      if (auto property = node->GetData()->GetProperty(key))
+      {
+        const auto path = property->GetValueAsString();
+        if (!path.empty())
+          return itksys::SystemTools::GetFilenameWithoutLastExtension(path);
+      }
+    }
+    return node->GetName();
+  }
+
+  /// <stem>_<centroid>_<tolerance>, e.g. "sample_885.5498_10ppm".
+  std::string CentroidImageName(const std::string &stem, double centroid, const m2::Tolerance &tolerance)
+  {
+    std::ostringstream ss;
+    ss << stem << "_" << std::fixed << std::setprecision(4) << centroid << "_";
+    ss.unsetf(std::ios_base::floatfield);
+    ss << std::setprecision(6) << tolerance.GetValue() << m2::ToString(tolerance.GetUnit());
+    return ss.str();
+  }
+} // namespace
+#endif
 
 RegistrationDataWidget::RegistrationDataWidget(QWidget *parent, mitk::DataStorage::Pointer storage)
   : QWidget(parent), m_Parent(parent), m_DataStorage(storage)
@@ -76,8 +117,28 @@ RegistrationDataWidget::RegistrationDataWidget(QWidget *parent, mitk::DataStorag
   connect(m_Controls.btnApplyTransforms, SIGNAL(clicked()), this, SLOT(OnApplyTransformations()));
   connect(m_Controls.btnRemove, SIGNAL(clicked()), this, SIGNAL(RemoveSelf()));
   connect(m_Controls.addMovingPointSet, SIGNAL(clicked()), this, SLOT(OnAddPointSet()));
-  
 
+  // configure centroid list selection (batch warping of ion images); enabled only for spectrum images
+#ifdef ELASTIX_REGISTRATION_WITH_M2AIA
+  m_Controls.centroidSelection->SetDataStorage(m_DataStorage);
+  m_Controls.centroidSelection->SetNodePredicate(mitk::NodePredicateFunction::New(
+    [](const mitk::DataNode *node)
+    {
+      const auto intervals = dynamic_cast<const m2::IntervalVector *>(node->GetData());
+      return intervals != nullptr &&
+             (static_cast<unsigned int>(intervals->GetType()) & static_cast<unsigned int>(m2::SpectrumFormat::Centroid));
+    }));
+  m_Controls.centroidSelection->SetSelectionIsOptional(true);
+  m_Controls.centroidSelection->SetEmptyInfo(QString("Select centroid list (batch warping)"));
+  m_Controls.centroidSelection->SetPopUpTitel(QString("Select centroid list node"));
+  connect(m_Controls.imageSelection,
+          &QmitkSingleNodeSelectionWidget::CurrentSelectionChanged,
+          this,
+          &RegistrationDataWidget::OnImageSelectionChanged);
+#else
+  m_CentroidSelectionAvailable = false;
+#endif
+  OnImageSelectionChanged();
 }
 
 RegistrationDataWidget::~RegistrationDataWidget() {}
@@ -130,6 +191,23 @@ void RegistrationDataWidget::OnApplyTransformations()
 {
   UpdateRegistrationDataFromUI();
   const auto node = m_Controls.imageSelection->GetSelectedNode();
+  if (node.IsNull())
+  {
+    QMessageBox::information(m_Parent, "Missing image selection!", "Please select an image to warp.");
+    return;
+  }
+  if (m_RegistrationData->m_Transformations.empty())
+  {
+    QMessageBox::information(
+      m_Parent, "No transformations!", "Run a registration or load elastix transformation files first.");
+    return;
+  }
+
+  if (IsSpectrumImageSelected() && GetCentroidNode().IsNotNull())
+  {
+    ApplyTransformationsToCentroids();
+    return;
+  }
 
   // build timestamp suffix
   std::time_t t = std::time(nullptr);
@@ -161,6 +239,126 @@ void RegistrationDataWidget::OnApplyTransformations()
     newNode->SetName(node->GetName() + "_warped_" + timestamp);
     m_DataStorage->Add(newNode, node);
   }
+}
+
+void RegistrationDataWidget::ApplyTransformationsToCentroids()
+{
+#ifdef ELASTIX_REGISTRATION_WITH_M2AIA
+  if (m_BatchWarpJob && m_BatchWarpJob->isRunning())
+  {
+    QMessageBox::information(m_Parent, "Batch warping running", "Wait until the current batch warping has finished.");
+    return;
+  }
+
+  const auto imageNode = GetImageNode();
+  const auto centroidNode = GetCentroidNode();
+  const m2::SpectrumImage::Pointer image = dynamic_cast<m2::SpectrumImage *>(imageNode->GetData());
+  const auto centroids = dynamic_cast<const m2::IntervalVector *>(centroidNode->GetData());
+  if (image.IsNull() || centroids == nullptr)
+    return;
+
+  // copy everything the worker needs, the UI may change while it runs
+  std::vector<double> centers;
+  for (const auto &interval : centroids->GetIntervals())
+    centers.push_back(interval.x.mean());
+  if (centers.empty())
+  {
+    QMessageBox::information(m_Parent, "Empty centroid list", QString::fromStdString(centroidNode->GetName()) + " contains no centroids.");
+    return;
+  }
+
+  const auto tolerance = image->GetTolerance();
+  const auto stem = SourceFileStem(imageNode);
+  const auto transformations = m_RegistrationData->m_Transformations;
+  mitk::Image::Pointer mask;
+  if (auto segmentation = image->GetMultilabelSegmentation())
+    mask = segmentation->GetGroupImage(0);
+
+  MITK_INFO << "Batch warping " << centers.size() << " ion images of " << imageNode->GetName() << " ("
+            << m2::ToString(tolerance) << ")";
+
+  mitk::ProgressBar::GetInstance()->AddStepsToDo(centers.size());
+  m_Controls.btnApplyTransforms->setEnabled(false);
+
+  m_BatchWarpJob = std::make_shared<QFutureWatcher<BatchWarpResult>>();
+  connect(m_BatchWarpJob.get(),
+          &QFutureWatcher<BatchWarpResult>::finished,
+          this,
+          [this, imageNode, watcher = m_BatchWarpJob.get()]()
+          {
+            const auto result = watcher->result();
+            mitk::ProgressBar::GetInstance()->Reset();
+            m_Controls.btnApplyTransforms->setEnabled(true);
+
+            for (const auto &[name, warped] : result.images)
+            {
+              auto newNode = mitk::DataNode::New();
+              newNode->SetData(warped);
+              newNode->SetName(name);
+              newNode->SetVisibility(false);
+              m_DataStorage->Add(newNode, imageNode);
+            }
+
+            if (!result.error.empty())
+              QMessageBox::warning(m_Parent,
+                                   "Batch warping failed",
+                                   QString("Warped %1 ion images before an error occurred:\n%2")
+                                     .arg(result.images.size())
+                                     .arg(QString::fromStdString(result.error)));
+          });
+
+  m_BatchWarpJob->setFuture(QtConcurrent::run(
+    [image, mask, centers, tolerance, stem, transformations]()
+    {
+      BatchWarpResult result;
+      m2::ElxRegistrationHelper warpingHelper;
+      warpingHelper.SetTransformations(transformations);
+      std::size_t done = 0;
+      try
+      {
+        for (const auto center : centers)
+        {
+          auto ionImage = mitk::Image::New();
+          ionImage->Initialize(image);
+          image->GetImage(center, tolerance.HalfWidth(center), mask, ionImage);
+
+          if (auto warped = warpingHelper.WarpImage(ionImage))
+            result.images.emplace_back(CentroidImageName(stem, center, tolerance), warped);
+          else
+            MITK_WARN << "Warping the ion image at " << center << " failed; it is skipped.";
+
+          ++done;
+          QMetaObject::invokeMethod(
+            qApp, []() { mitk::ProgressBar::GetInstance()->Progress(); }, Qt::QueuedConnection);
+        }
+      }
+      catch (const std::exception &e)
+      {
+        result.error = e.what();
+        MITK_ERROR << "Batch warping stopped after " << done << " of " << centers.size() << " ion images: " << e.what();
+      }
+      return result;
+    }));
+#endif
+}
+
+void RegistrationDataWidget::OnImageSelectionChanged()
+{
+  const bool enable = m_CentroidSelectionAvailable && IsSpectrumImageSelected();
+  m_Controls.centroidSelection->setVisible(m_CentroidSelectionAvailable);
+  m_Controls.centroidSelection->setEnabled(enable);
+  if (!enable && GetCentroidNode().IsNotNull())
+    m_Controls.centroidSelection->SetCurrentSelection({});
+}
+
+bool RegistrationDataWidget::IsSpectrumImageSelected() const
+{
+#ifdef ELASTIX_REGISTRATION_WITH_M2AIA
+  const auto node = GetImageNode();
+  return node.IsNotNull() && dynamic_cast<m2::SpectrumImage *>(node->GetData()) != nullptr;
+#else
+  return false;
+#endif
 }
 
 void RegistrationDataWidget::OnAddPointSet()
@@ -233,6 +431,11 @@ mitk::DataNode::Pointer RegistrationDataWidget::GetPointSetNode() const
   return m_Controls.pointSetSelection->GetSelectedNode();
 }
 
+mitk::DataNode::Pointer RegistrationDataWidget::GetCentroidNode() const
+{
+  return m_Controls.centroidSelection->GetSelectedNode();
+}
+
 int RegistrationDataWidget::GetIndex() const{
   return m_Controls.index->value();
 }
@@ -276,4 +479,9 @@ void RegistrationDataWidget::EnableButtons(bool enable){
     m_Controls.btnLoadPreset->setVisible(enable);
     m_Controls.btnRemove->setVisible(enable);
     m_Controls.btnSaveTransforms->setVisible(enable);
+    // the centroid list only drives "Apply transformations", which the fixed entity does not offer
+#ifdef ELASTIX_REGISTRATION_WITH_M2AIA
+    m_CentroidSelectionAvailable = enable;
+#endif
+    OnImageSelectionChanged();
 }
