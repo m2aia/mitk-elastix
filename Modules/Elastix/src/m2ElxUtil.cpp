@@ -89,28 +89,24 @@ std::string m2::ElxUtil::Executable(const std::string &name, std::string additio
   searchDirs.push_back("/opt/elastix/bin");
 #endif
 
+  std::ostringstream tried;
   for (const auto &dir : searchDirs)
   {
     if (dir.empty())
       continue;
     auto fullPath = m2::ElxUtil::JoinPath({dir, "/", executableName});
     MITK_INFO << "Trying Elastix path: " << fullPath;
-    if (m2::ElxUtil::CheckVersion(fullPath, version_regex))
+    const bool exists = itksys::SystemTools::FileExists(fullPath, true);
+    if (exists && m2::ElxUtil::CheckVersion(fullPath, version_regex))
       return fullPath;
+    tried << "\n  " << fullPath << (exists ? "  (exists, but '--version' check failed)" : "  (not found)");
   }
 
-  mitkThrow() << "Elastix executable '" << name << "' could not be found.\n"
-#ifdef _WIN32
-              << "Searched: running-executable dir ('" << execDir << "'), additionalSearchPath, "
-#else
-              << "Searched: additionalSearchPath, running-executable dir ('" << execDir << "'), "
-#endif
-              << "compile-time Elastix_DIR ('" << Elastix_DIR << "'), "
-              << "ELASTIX_PATH env var"
-#ifndef _WIN32
-              << ", /opt/elastix/bin"
-#endif
-              << ".\nPlease install Elastix or set the ELASTIX_PATH environment variable.";
+  mitkThrow() << "Elastix executable '" << executableName << "' could not be found or did not run."
+              << "\nTried:" << tried.str()
+              << "\nIf the file exists but the check failed, it could not start (e.g. a missing DLL such as"
+              << " ANNlib-5.2.dll next to it) or reported an unexpected version."
+              << "\nPlease install Elastix or set the ELASTIX_PATH environment variable.";
 
   return "";
 }
